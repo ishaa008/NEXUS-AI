@@ -1,17 +1,23 @@
 from conftest import upload
 
 
-def make_pdf(text: str) -> bytes:
-    """Build a minimal one-page PDF with a text layer (no extra dependencies)."""
-    content = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+def make_pdf(*pages: str) -> bytes:
+    """Build a minimal PDF with one text line per page (no extra dependencies)."""
+    n = len(pages)
+    # Objects: 1 catalog, 2 page tree, 3 font, then a (page, content) pair per page.
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(n)).encode()
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Pages /Kids [" + kids + b"] /Count %d >>" % n,
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
     ]
+    for i, text in enumerate(pages):
+        content = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+        objects.append(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % (5 + 2 * i)
+        )
+        objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
     for i, body in enumerate(objects, start=1):
@@ -43,6 +49,22 @@ def test_pdf_upload_is_ingested_and_searchable(client, alice):
         "/api/v1/search", params={"q": "revenue growth"}, headers=alice.headers
     ).json()
     assert hits and hits[0]["title"] == "q3-report.pdf"
+
+
+def test_pdf_chunks_record_their_page(client, alice):
+    from sqlalchemy import select
+
+    from nexus.db.models import Chunk
+    from nexus.db.session import SessionLocal
+
+    pdf = make_pdf("Page one covers the travel policy.", "Page two covers the expense policy.")
+    doc = _upload_bytes(client, alice, "policies.pdf", pdf, "application/pdf").json()
+    with SessionLocal() as db:
+        chunks = db.scalars(
+            select(Chunk).where(Chunk.document_id == doc["id"]).order_by(Chunk.ordinal)
+        ).all()
+    assert [(c.ordinal, c.page) for c in chunks] == [(0, 1), (1, 2)]
+    assert "travel" in chunks[0].text and "expense" in chunks[1].text
 
 
 def test_unreadable_pdf_fails_with_message_and_can_be_retried(client, alice):

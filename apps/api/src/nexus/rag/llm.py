@@ -15,10 +15,24 @@ log = get_logger(__name__)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
+class LLMUnavailable(ServiceUnavailable):
+    """Claude could not be reached or rejected the call. `reason` is safe to show users."""
+
+    def __init__(self, reason: str):
+        super().__init__(f"The language model is unavailable: {reason}")
+        self.reason = reason
+
+
 @lru_cache
 def get_client() -> anthropic.Anthropic:
-    # Resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile.
-    return anthropic.Anthropic()
+    s = get_settings()
+    key = s.anthropic_api_key.get_secret_value() if s.anthropic_api_key else None
+    # With no key here the SDK resolves ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile.
+    return (
+        anthropic.Anthropic(api_key=key, timeout=s.llm_timeout_seconds)
+        if key
+        else (anthropic.Anthropic(timeout=s.llm_timeout_seconds))
+    )
 
 
 def base_params(system: str, messages: list[dict], **extra: Any) -> dict[str, Any]:
@@ -39,20 +53,43 @@ def base_params(system: str, messages: list[dict], **extra: Any) -> dict[str, An
     return params
 
 
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, TypeError):  # raised by the SDK when no credentials can be resolved
+        return "no Claude credentials are configured on the server"
+    if isinstance(exc, anthropic.AuthenticationError):
+        return "the server's Claude API key was rejected"
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        return "the server's Claude credentials lack permission for this model"
+    if isinstance(exc, anthropic.RateLimitError):
+        return "the Claude API rate limit was reached; try again shortly"
+    if isinstance(exc, anthropic.APITimeoutError):
+        return "the request to Claude timed out"
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "the server could not connect to the Claude API"
+    if isinstance(exc, anthropic.APIStatusError):
+        return f"the Claude API returned an error (HTTP {exc.status_code})"
+    return "the call to Claude failed"
+
+
 def _raise_unavailable(exc: Exception) -> None:
-    log.warning("llm call failed", extra={"data": {"error": type(exc).__name__}})
-    raise ServiceUnavailable("The language model is unavailable right now") from exc
+    reason = _reason(exc)
+    # Log the type and reason only: SDK messages can echo request details.
+    log.warning("llm call failed", extra={"data": {"error": type(exc).__name__, "reason": reason}})
+    raise LLMUnavailable(reason) from exc
+
+
+_LLM_ERRORS = (anthropic.AnthropicError, TypeError)
 
 
 def stream_text(system: str, messages: list[dict]) -> Iterator[str]:
     """Yield text deltas. Raises ServiceUnavailable on API errors; yields a notice on refusal."""
     if not get_settings().llm_enabled:
-        raise ServiceUnavailable("LLM disabled (NEXUS_LLM_ENABLED=false)")
+        raise LLMUnavailable("it is turned off (NEXUS_LLM_ENABLED=false)")
     try:
         with get_client().beta.messages.stream(**base_params(system, messages)) as stream:
             yield from stream.text_stream
             final = stream.get_final_message()
-    except (anthropic.APIConnectionError, anthropic.APIStatusError) as exc:
+    except _LLM_ERRORS as exc:
         _raise_unavailable(exc)
         return
     if final.stop_reason == "refusal":
@@ -64,10 +101,10 @@ def stream_text(system: str, messages: list[dict]) -> Iterator[str]:
 def create(system: str, messages: list[dict], **extra: Any):
     """Non-streaming call for tool loops. Returns the SDK message object."""
     if not get_settings().llm_enabled:
-        raise ServiceUnavailable("LLM disabled (NEXUS_LLM_ENABLED=false)")
+        raise LLMUnavailable("it is turned off (NEXUS_LLM_ENABLED=false)")
     params = base_params(system, messages, **extra)
     params["max_tokens"] = min(params["max_tokens"], 16000)
     try:
         return get_client().beta.messages.create(**params)
-    except (anthropic.APIConnectionError, anthropic.APIStatusError) as exc:
+    except _LLM_ERRORS as exc:
         _raise_unavailable(exc)

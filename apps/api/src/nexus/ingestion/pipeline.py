@@ -6,7 +6,7 @@ from nexus.core.logging import get_logger
 from nexus.db.models import Chunk, DocStatus, Document
 from nexus.db.session import SessionLocal
 from nexus.ingestion.chunker import chunk_text
-from nexus.ingestion.parsers import extract_text
+from nexus.ingestion.parsers import extract_pages
 from nexus.rag.embeddings import get_embedder
 
 log = get_logger(__name__)
@@ -18,15 +18,27 @@ def ingest(db: Session, doc: Document, data: bytes) -> Document:
     doc.status = DocStatus.processing
     db.commit()
     try:
-        text = extract_text(data, doc.mime_type)
-        if not text:
+        pages = extract_pages(data, doc.mime_type)
+        if not pages:
             raise ValueError("No extractable text")
-        pieces = chunk_text(text, s.chunk_size, s.chunk_overlap)
-        vectors = get_embedder().embed([f"{doc.title}\n{p}" for p in pieces])
+        # Chunk page by page so every chunk can be cited with its page number.
+        pieces = [
+            (page, piece)
+            for page, text in pages
+            for piece in chunk_text(text, s.chunk_size, s.chunk_overlap)
+        ]
+        vectors = get_embedder().embed([f"{doc.title}\n{p}" for _, p in pieces])
         db.execute(delete(Chunk).where(Chunk.document_id == doc.id))
         db.add_all(
-            Chunk(org_id=doc.org_id, document_id=doc.id, ordinal=i, text=p, embedding=v)
-            for i, (p, v) in enumerate(zip(pieces, vectors, strict=True))
+            Chunk(
+                org_id=doc.org_id,
+                document_id=doc.id,
+                ordinal=i,
+                page=page,
+                text=piece,
+                embedding=v,
+            )
+            for i, ((page, piece), v) in enumerate(zip(pieces, vectors, strict=True))
         )
         doc.chunk_count = len(pieces)
         doc.status = DocStatus.ready

@@ -19,8 +19,19 @@ export type Citation = {
   document_id: string;
   title: string;
   chunk_id: string;
+  /** 0-based chunk position in the document; absent on messages saved before it existed. */
+  chunk?: number;
+  /** 1-based PDF page; null for formats without pages. */
+  page?: number | null;
   snippet: string;
 };
+
+/** Where a citation points inside its document, e.g. "p. 2" or "chunk 5". */
+export function citationLocation(c: Pick<Citation, "page" | "chunk">): string {
+  if (c.page != null) return `p. ${c.page}`;
+  if (c.chunk != null) return `chunk ${c.chunk + 1}`;
+  return "";
+}
 export type Conversation = { id: string; title: string; created_at: string };
 export type ChatMessage = {
   id: string;

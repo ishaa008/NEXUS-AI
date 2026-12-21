@@ -87,6 +87,8 @@ class Chunk(Base):
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
     ordinal: Mapped[int] = mapped_column(Integer)
+    # 1-based page for paged formats (PDF); None for plain text, Markdown, HTML.
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     text: Mapped[str] = mapped_column(Text)
     # JSON list[float] keeps dev/test on SQLite. Swap for pgvector's Vector type in prod
     # (see docs/RAG_DESIGN.md).

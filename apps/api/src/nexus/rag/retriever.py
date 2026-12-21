@@ -1,4 +1,5 @@
 import math
+import re
 from collections import Counter
 from dataclasses import asdict, dataclass
 
@@ -17,6 +18,7 @@ class RetrievedChunk:
     ordinal: int
     text: str
     score: float
+    page: int | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -41,20 +43,14 @@ def _bm25_scores(query_toks: list[str], docs: list[list[str]], k1=1.5, b=0.75) -
     return scores
 
 
-def retrieve(
+def _score(
     db: Session,
     org_id: str,
     query: str,
-    top_k: int = 6,
     document_ids: list[str] | None = None,
     rrf_k: int = 60,
 ) -> list[RetrievedChunk]:
-    """Hybrid retrieval: dense cosine + BM25, merged with reciprocal-rank fusion.
-
-    Scoped to one org, ready documents only. This scans the org's chunks in Python, which is
-    fine for a starter / small tenants; move the dense half to pgvector (HNSW) and the
-    lexical half to Postgres full-text search before tenants reach ~100k chunks.
-    """
+    """All matching chunks, best first. Scoped to one org, ready documents only."""
     stmt = (
         select(Chunk, Document.title)
         .join(Document, Document.id == Chunk.document_id)
@@ -79,7 +75,7 @@ def retrieve(
             if scores[i] > 0:
                 fused[i] += 1.0 / (rrf_k + rank + 1)
 
-    best = sorted(range(len(rows)), key=lambda i: fused[i], reverse=True)[:top_k]
+    best = sorted(range(len(rows)), key=lambda i: fused[i], reverse=True)
     return [
         RetrievedChunk(
             chunk_id=rows[i][0].id,
@@ -88,7 +84,129 @@ def retrieve(
             ordinal=rows[i][0].ordinal,
             text=rows[i][0].text,
             score=round(fused[i], 6),
+            page=rows[i][0].page,
         )
         for i in best
         if fused[i] > 0
     ]
+
+
+def retrieve(
+    db: Session,
+    org_id: str,
+    query: str,
+    top_k: int = 6,
+    document_ids: list[str] | None = None,
+    rrf_k: int = 60,
+) -> list[RetrievedChunk]:
+    """Hybrid retrieval: dense cosine + BM25, merged with reciprocal-rank fusion.
+
+    This scans the org's chunks in Python, which is fine for a starter / small tenants; move
+    the dense half to pgvector (HNSW) and the lexical half to Postgres full-text search
+    before tenants reach ~100k chunks.
+    """
+    return _score(db, org_id, query, document_ids, rrf_k)[:top_k]
+
+
+# --- Multi-document questions -------------------------------------------------------------
+
+_COMPARE = re.compile(
+    r"\b(compare[ds]?|comparing|comparison|versus|vs|differ(s|ence|ences|ent)?|contrast(s|ed|ing)?)\b",
+    re.IGNORECASE,
+)
+# Title words that never identify a document.
+_GENERIC_TITLE_TOKENS = frozenset("pdf md txt html htm markdown doc docx final draft v1 v2".split())
+_COMPARE_WORDS = frozenset(
+    "compare compared compares comparing comparison versus vs differ differs difference "
+    "differences different contrast contrasts contrasted contrasting".split()
+)
+MAX_COMPARED_DOCS = 4
+MAX_COMPARISON_CHUNKS = 16
+
+
+def _per_doc_k(top_k: int) -> int:
+    # Each compared document gets its own share rather than splitting top_k: a section's
+    # follow-on chunks often lack its heading words and rank just below the first few.
+    return max(4, top_k // 2 + 1)
+
+
+def _shares_content(chunk: RetrievedChunk, content_tokens: set[str]) -> bool:
+    """True when the chunk's text (not its title) contains enough of the question's words."""
+    overlap = content_tokens.intersection(tokenize(chunk.text))
+    return len(overlap) >= min(2, len(content_tokens))
+
+
+def _mentioned_documents(db: Session, org_id: str, query: str) -> list[tuple[str, frozenset[str]]]:
+    """Documents the question names by title, in the order it names them.
+
+    A document counts as named when the question contains at least two of its distinctive
+    title words (all of them, if it has only one). Words shared by every title in the org
+    (a common prefix like "Acme_" or "NEXUS_Demo_") are not distinctive.
+    """
+    docs = db.execute(
+        select(Document.id, Document.title).where(
+            Document.org_id == org_id, Document.status == DocStatus.ready
+        )
+    ).all()
+    if len(docs) < 2:
+        return []
+    title_tokens = {doc_id: set(tokenize(title)) - _GENERIC_TITLE_TOKENS for doc_id, title in docs}
+    shared = set.intersection(*title_tokens.values())
+    query_tokens = tokenize(query)
+    found: list[tuple[int, str, frozenset[str]]] = []
+    for doc_id, toks in title_tokens.items():
+        distinctive = toks - shared
+        hits = distinctive.intersection(query_tokens)
+        if distinctive and len(hits) >= min(2, len(distinctive)):
+            first = min(query_tokens.index(t) for t in hits)
+            found.append((first, doc_id, frozenset(distinctive)))
+    return [(doc_id, toks) for _, doc_id, toks in sorted(found)]
+
+
+def _interleave(ranked: list[list[RetrievedChunk]], per_doc: int) -> list[RetrievedChunk]:
+    """Round-robin over the documents' rankings: best of each, then second of each, ..."""
+    out: list[RetrievedChunk] = []
+    for depth in range(per_doc):
+        out += [chunks[depth] for chunks in ranked if depth < len(chunks)]
+    return out[:MAX_COMPARISON_CHUNKS]
+
+
+def retrieve_for_question(
+    db: Session, org_id: str, question: str, top_k: int = 6
+) -> list[RetrievedChunk]:
+    """Retrieval for chat answers: plain hybrid ranking, plus per-document coverage when the
+    question spans several documents.
+
+    A global top-k lets one document crowd out the others (its title words alone can win
+    every slot), so a comparison would only ever see one side. When the question names two
+    or more documents, or asks to compare and several documents match, each document is
+    ranked on its own and the results are interleaved so every side gets its own share
+    (`_per_doc_k`), so comparisons may return more than top_k chunks.
+    """
+    mentioned = _mentioned_documents(db, org_id, question)
+    if len(mentioned) >= 2:
+        # Rank inside each named document on the content words: the title words only say
+        # which document is meant, and would otherwise make every chunk look equally relevant.
+        title_words = set().union(*(toks for _, toks in mentioned))
+        content = [t for t in tokenize(question) if t not in title_words | _COMPARE_WORDS]
+        ranked = []
+        for doc_id, _ in mentioned:
+            hits = _score(db, org_id, " ".join(content), [doc_id]) if content else []
+            # No topic beyond the titles ("compare the PTO policy with the remote work
+            # policy"), or no chunk matches it: rank the document on the whole question.
+            ranked.append(hits or _score(db, org_id, question, [doc_id]))
+        return _interleave([r for r in ranked if r], _per_doc_k(top_k))
+
+    hits = _score(db, org_id, question)
+    if _COMPARE.search(question):
+        content_tokens = set(tokenize(question)) - _COMPARE_WORDS
+        per_doc: dict[str, list[RetrievedChunk]] = {}
+        relevant: list[str] = []
+        for h in hits:  # already best-first, so documents come in order of their best chunk
+            per_doc.setdefault(h.document_id, []).append(h)
+            if h.document_id not in relevant and _shares_content(h, content_tokens):
+                relevant.append(h.document_id)
+        if len(relevant) >= 2:
+            ranked = [per_doc[d] for d in relevant[:MAX_COMPARED_DOCS]]
+            return _interleave(ranked, _per_doc_k(top_k))
+    return hits[:top_k]

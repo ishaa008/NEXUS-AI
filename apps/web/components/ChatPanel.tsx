@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api, ask, ChatMessage, Citation, Conversation } from "@/lib/api";
+import { api, ask, ChatMessage, Citation, citationLocation, Conversation } from "@/lib/api";
 
 type Draft = { content: string; citations: Citation[] };
 
@@ -121,7 +121,9 @@ function Bubble({ role, content, citations }: { role: string; content: string; c
       {used.length > 0 && (
         <div className="cites">
           {used.map((c) => (
-            <span key={c.chunk_id} className="cite" title={c.snippet}>[{c.index}] {c.title}</span>
+            <span key={c.chunk_id} className="cite" title={c.snippet}>
+              [{c.index}] {c.title}{citationLocation(c) && `, ${citationLocation(c)}`}
+            </span>
           ))}
         </div>
       )}

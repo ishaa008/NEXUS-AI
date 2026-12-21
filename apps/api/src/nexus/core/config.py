@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,8 +19,14 @@ class Settings(BaseSettings):
     jwt_ttl_minutes: int = 60
     cors_origins: list[str] = ["http://localhost:3000"]
 
-    # LLM (Claude). Credentials come from ANTHROPIC_API_KEY or an `ant auth login` profile.
+    # LLM (Claude). Server-side only: the key is read here and passed to the SDK client; it is
+    # never sent to the browser. Without a key the SDK falls back to an `ant auth login` profile.
+    anthropic_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("ANTHROPIC_API_KEY", "NEXUS_ANTHROPIC_API_KEY"),
+    )
     llm_enabled: bool = True
+    llm_timeout_seconds: float = 120.0
     llm_model: str = "claude-opus-5-5"
     llm_effort: str = "medium"  # low | medium | high | xhigh | max
     llm_max_tokens: int = 16000

@@ -1,0 +1,16 @@
+{"id": "pto-accrual", "question": "How many vacation days do full-time employees get each year?", "expected_titles": ["pto-policy.md"], "expected_keywords": ["25"]}
+{"id": "pto-rollover", "question": "Can I carry unused vacation days into next year?", "expected_titles": ["pto-policy.md"], "expected_keywords": ["10"]}
+{"id": "pto-notice", "question": "How far in advance do I need to request time off?", "expected_titles": ["pto-policy.md"], "expected_keywords": ["two weeks"]}
+{"id": "sec-laptop", "question": "What encryption is required on company laptops?", "expected_titles": ["security-handbook.md"], "expected_keywords": ["full-disk encryption"]}
+{"id": "sec-lost-device", "question": "What should I do if I lose my work phone?", "expected_titles": ["security-handbook.md"], "expected_keywords": ["one hour"]}
+{"id": "sec-password", "question": "What are the password length requirements?", "expected_titles": ["security-handbook.md"], "expected_keywords": ["14"]}
+{"id": "exp-meals", "question": "What is the daily meal allowance when travelling?", "expected_titles": ["expense-policy.md"], "expected_keywords": ["75"]}
+{"id": "exp-receipts", "question": "Which expenses need a receipt?", "expected_titles": ["expense-policy.md"], "expected_keywords": ["25"]}
+{"id": "exp-deadline", "question": "When do expense reports have to be submitted?", "expected_titles": ["expense-policy.md"], "expected_keywords": ["30 days"]}
+{"id": "remote-stipend", "question": "Is there a home office stipend for remote workers?", "expected_titles": ["remote-work.md"], "expected_keywords": ["500"]}
+{"id": "remote-core-hours", "question": "What are the core collaboration hours for remote staff?", "expected_titles": ["remote-work.md"], "expected_keywords": ["11:00", "15:00"]}
+{"id": "onboard-first-week", "question": "What happens during a new hire's first week?", "expected_titles": ["onboarding-guide.md"], "expected_keywords": ["buddy"]}
+{"id": "onboard-equipment", "question": "When will new employees receive their laptop?", "expected_titles": ["onboarding-guide.md"], "expected_keywords": ["before"]}
+{"id": "incident-sev1", "question": "How quickly must a SEV1 incident be acknowledged?", "expected_titles": ["incident-response.md"], "expected_keywords": ["15 minutes"]}
+{"id": "incident-postmortem", "question": "When is a postmortem due after an incident?", "expected_titles": ["incident-response.md"], "expected_keywords": ["five business days"]}
+{"id": "unanswerable", "question": "What is the company's policy on bringing pets to the office?", "expected_titles": [], "expected_keywords": []}

@@ -1,0 +1,34 @@
+# Example Render blueprint. Any container host works: the images are plain Docker.
+# Secrets (NEXUS_JWT_SECRET, ANTHROPIC_API_KEY) are set in the dashboard, never committed.
+databases:
+  - name: nexus-db
+    plan: basic-256mb
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: nexus-api
+    runtime: docker
+    dockerfilePath: infra/Dockerfile.api
+    dockerContext: .
+    healthCheckPath: /readyz
+    envVars:
+      - key: NEXUS_ENV
+        value: prod
+      - key: NEXUS_DATABASE_URL
+        fromDatabase: { name: nexus-db, property: connectionString }
+      - key: NEXUS_JWT_SECRET
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: NEXUS_CORS_ORIGINS
+        value: '["https://nexus-web.onrender.com"]'
+
+  - type: web
+    name: nexus-web
+    runtime: docker
+    dockerfilePath: infra/Dockerfile.web
+    dockerContext: .
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        value: https://nexus-api.onrender.com

@@ -2,11 +2,11 @@
 
 ## Ingestion
 
-1. **Detect type** from the extension (fallback: declared MIME). Supported: `.txt`, `.md`, `.html`, `.pdf` (PDF needs the `pdf` extra).
+1. **Detect type** from the extension (fallback: declared MIME). Supported: `.txt`, `.md`, `.html`, `.pdf`. PDFs must contain a text layer: scanned, image-only PDFs fail with a clear message (OCR is not included).
 2. **Extract text.** HTML drops `<script>`/`<style>` and tags; whitespace is normalised.
 3. **Chunk** (`ingestion/chunker.py`): paragraphs first, sentences for long paragraphs, hard split as a last resort. Target `NEXUS_CHUNK_SIZE` = 800 characters with `NEXUS_CHUNK_OVERLAP` = 120 characters carried into the next chunk so facts at a boundary stay retrievable.
 4. **Embed** each chunk prefixed with the document title (cheap context that helps short chunks).
-5. **Store** chunks with `org_id` and `document_id`. Re-ingesting a document replaces its chunks. Duplicate uploads (same SHA-256 within an org) are rejected.
+5. **Store** chunks with `org_id` and `document_id`. Re-ingesting a document replaces its chunks. Duplicate uploads (same SHA-256 within an org) are rejected, unless the earlier copy failed, in which case it is replaced.
 
 Failures set the document's status to `failed` with the error message, visible in the UI.
 

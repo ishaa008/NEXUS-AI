@@ -2,6 +2,9 @@ import html
 import io
 import re
 
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
+
 from nexus.core.errors import AppError
 
 SUPPORTED_TYPES = {
@@ -42,13 +45,15 @@ def _html_to_text(raw: str) -> str:
 
 def _pdf_to_text(data: bytes) -> str:
     try:
-        from pypdf import PdfReader
-    except ImportError as exc:  # optional extra: pip install -e .[pdf]
-        raise AppError(
-            "PDF support is not installed", code="unsupported_type", status_code=415
-        ) from exc
-    reader = PdfReader(io.BytesIO(data))
-    return "\n\n".join(page.extract_text() or "" for page in reader.pages)
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            raise ValueError("PDF is password-protected")
+        text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
+    except PdfReadError as exc:
+        raise ValueError(f"Could not read PDF: {exc}") from exc
+    if not text.strip():
+        raise ValueError("PDF has no extractable text (it may be a scanned image)")
+    return text
 
 
 def extract_text(data: bytes, mime: str) -> str:

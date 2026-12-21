@@ -10,7 +10,7 @@ from nexus.audit.service import record_ctx
 from nexus.auth.deps import OrgContext, get_org_context, require_role
 from nexus.core.config import get_settings
 from nexus.core.errors import AppError, Conflict, NotFound
-from nexus.db.models import Chunk, Document, Role
+from nexus.db.models import Chunk, DocStatus, Document, Role
 from nexus.db.session import get_db
 from nexus.ingestion.parsers import detect_mime
 from nexus.ingestion.pipeline import ingest_in_background
@@ -60,10 +60,15 @@ async def upload(
     filename = file.filename or "untitled"
     mime = detect_mime(filename, file.content_type)
     digest = hashlib.sha256(data).hexdigest()
-    if db.scalar(
-        select(Document.id).where(Document.org_id == ctx.org_id, Document.content_hash == digest)
-    ):
-        raise Conflict("This file was already uploaded")
+    existing = db.scalar(
+        select(Document).where(Document.org_id == ctx.org_id, Document.content_hash == digest)
+    )
+    if existing is not None:
+        if existing.status != DocStatus.failed:
+            raise Conflict("This file was already uploaded")
+        # A failed copy holds no chunks: replace it so the file can be retried.
+        db.delete(existing)
+        db.flush()
 
     doc = Document(
         org_id=ctx.org_id,

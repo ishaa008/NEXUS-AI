@@ -24,7 +24,7 @@ cp .env.example .env          # set NEXUS_JWT_SECRET at least
 # API on :8000
 cd apps/api
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e ".[dev,pdf]"
+pip install -e ".[dev]"
 uvicorn nexus.main:app --reload --env-file ../../.env
 
 # Web on :3000 (second terminal)

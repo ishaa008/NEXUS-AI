@@ -24,6 +24,26 @@ class RetrievedChunk:
         return asdict(self)
 
 
+def stem(token: str) -> str:
+    """Very light normalisation for keyword matching: plurals and -ly adverbs only.
+
+    "policies" -> "policy", "days" -> "day", "remotely" -> "remote". Deliberately cautious:
+    an aggressive stemmer merges unrelated words. Applied at query time to both sides, so
+    stored chunks need no re-indexing.
+    """
+    if len(token) > 4 and token.endswith("ies"):
+        return token[:-3] + "y"
+    if len(token) > 5 and token.endswith("ly"):
+        return token[:-2]
+    if len(token) > 3 and token.endswith("s") and not token.endswith(("ss", "us", "is")):
+        return token[:-1]
+    return token
+
+
+def lexical_tokens(text: str) -> list[str]:
+    return [stem(t) for t in tokenize(text)]
+
+
 def _bm25_scores(query_toks: list[str], docs: list[list[str]], k1=1.5, b=0.75) -> list[float]:
     n = len(docs)
     if n == 0:
@@ -66,7 +86,9 @@ def _score(
 
     qvec = get_embedder().embed([query])[0]
     dense = [cosine(qvec, c.embedding) for c, _ in rows]
-    lexical = _bm25_scores(tokenize(query), [tokenize(f"{t} {c.text}") for c, t in rows])
+    lexical = _bm25_scores(
+        lexical_tokens(query), [lexical_tokens(f"{t} {c.text}") for c, t in rows]
+    )
 
     fused = [0.0] * len(rows)
     for scores in (dense, lexical):
@@ -171,6 +193,58 @@ def _interleave(ranked: list[list[RetrievedChunk]], per_doc: int) -> list[Retrie
     return out[:MAX_COMPARISON_CHUNKS]
 
 
+MAX_ASPECT_CHUNKS = 3
+MAX_OTHER_DOC_CHUNKS = 2
+COMMON_TERM_SHARE = 0.5  # a word in more than half the chunks says little about the topic
+
+
+def _aspects(question: str, pool: list[RetrievedChunk]) -> list[str]:
+    """The question's topic words, normalised, in question order: words that appear in some
+    chunk but not in most of them."""
+    chunk_words = [set(lexical_tokens(f"{c.title} {c.text}")) for c in pool]
+    if not chunk_words:
+        return []
+    seen: list[str] = []
+    for word in lexical_tokens(question):
+        if word in seen or word in _COMPARE_WORDS:
+            continue
+        df = sum(word in words for words in chunk_words)
+        if 0 < df <= COMMON_TERM_SHARE * len(chunk_words):
+            seen.append(word)
+    return seen
+
+
+def _cover_aspects(
+    chosen: list[RetrievedChunk], pool: list[RetrievedChunk], question: str
+) -> list[RetrievedChunk]:
+    """Add the best chunk for each topic of the question that no chosen chunk mentions yet.
+
+    "Can I work remotely while on medical leave?" has two topics; a top-k filled with remote
+    work passages would otherwise never show the leave rules.
+    """
+    covered = (
+        set().union(*(lexical_tokens(f"{c.title} {c.text}") for c in chosen)) if chosen else set()
+    )
+    ids = {c.chunk_id for c in chosen}
+    out = list(chosen)
+    for word in _aspects(question, pool):
+        if word in covered or len(out) - len(chosen) >= MAX_ASPECT_CHUNKS:
+            continue
+        best = next(
+            (
+                c
+                for c in pool
+                if c.chunk_id not in ids and word in lexical_tokens(f"{c.title} {c.text}")
+            ),
+            None,
+        )
+        if best is not None:
+            out.append(best)
+            ids.add(best.chunk_id)
+            covered |= set(lexical_tokens(f"{best.title} {best.text}"))
+    return out
+
+
 def retrieve_for_question(
     db: Session, org_id: str, question: str, top_k: int = 6
 ) -> list[RetrievedChunk]:
@@ -195,7 +269,16 @@ def retrieve_for_question(
             # No topic beyond the titles ("compare the PTO policy with the remote work
             # policy"), or no chunk matches it: rank the document on the whole question.
             ranked.append(hits or _score(db, org_id, question, [doc_id]))
-        return _interleave([r for r in ranked if r], _per_doc_k(top_k))
+        chosen = _interleave([r for r in ranked if r], _per_doc_k(top_k))
+        # Other documents can qualify or contradict the named ones ("the handbook says
+        # no work of any kind during medical leave"), so offer the best of them too.
+        named = {doc_id for doc_id, _ in mentioned}
+        pool = _score(db, org_id, question)
+        content_set = set(content)
+        others = [
+            h for h in pool if h.document_id not in named and _shares_content(h, content_set)
+        ][:MAX_OTHER_DOC_CHUNKS]
+        return _cover_aspects(chosen + others, pool, question)
 
     hits = _score(db, org_id, question)
     if _COMPARE.search(question):
@@ -208,5 +291,5 @@ def retrieve_for_question(
                 relevant.append(h.document_id)
         if len(relevant) >= 2:
             ranked = [per_doc[d] for d in relevant[:MAX_COMPARED_DOCS]]
-            return _interleave(ranked, _per_doc_k(top_k))
-    return hits[:top_k]
+            return _cover_aspects(_interleave(ranked, _per_doc_k(top_k)), hits, question)
+    return _cover_aspects(hits[:top_k], hits, question)

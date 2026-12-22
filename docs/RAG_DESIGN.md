@@ -29,6 +29,13 @@ Chat uses `retrieve_for_question`, which adds per-document coverage on top of th
 - In both cases each document gets its own share of `max(4, top_k // 2 + 1)` chunks (16 at most in total), because a section's follow-on chunks often lack its heading words and rank just below the first few.
 - Other questions use the plain ranking unchanged, which is what search, the agent and the eval gate use.
 
+### Follow-ups and multi-topic questions
+
+- **Follow-ups.** A short question (3 topic words or fewer) or one with a pointer word ("it", "that", "they", "what about", ...) is retrieved together with the previous user question. Claude still receives the conversation itself.
+- **Keyword normalisation.** BM25 compares words after removing plurals and -ly endings ("policies" = "policy", "remotely" = "remote"), on both sides, at query time.
+- **Topic coverage.** After ranking, any topic word of the question (a word found in some chunks but not most) that no chosen chunk contains gets its best chunk added, up to 3.
+- **Unnamed documents.** When a question names documents, up to 2 relevant chunks from other documents are added, because they can qualify or contradict the named ones.
+
 Before generation, chunks that share no word with the question are dropped. With the hashing embedder such a chunk only matches by hash collision. If nothing is left, chat answers that the documents don't cover the question, without calling Claude.
 
 ### Embeddings
@@ -51,6 +58,8 @@ The retriever loads an org's chunks and scores them in Python: fine up to tens o
 - **History:** the last 6 turns (questions and answers, without their old sources).
 - **User turn:** `<documents>` with numbered `<source>` elements (title, page for PDFs, and chunk number as attributes, text XML-escaped so a document can't close the tag early), then the question.
 - **Grounding rules in the system prompt:** use only facts stated in the sources, say plainly when they don't contain the answer, and in a comparison cover each named document and say when evidence for one side is missing.
+
+A streaming filter (`rag/citations.py`) removes any citation number that matches no source before the text reaches the browser or the database; the `done` event reports `cited` and `removed_citations`.
 
 The answer streams to the browser. Citations are sent first: citation `n` is source `n` in the prompt, with `document_id`, `title`, `page` (PDFs) and `chunk`. The UI shows only the sources whose `[n]` actually appears in the answer, labelled with the page, or the chunk number for formats without pages.
 

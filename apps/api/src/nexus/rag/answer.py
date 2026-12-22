@@ -5,13 +5,44 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from nexus.core.config import get_settings
+from nexus.core.logging import get_logger
 from nexus.rag import llm
+from nexus.rag.citations import CitationFilter, filter_citations
 from nexus.rag.embeddings import tokenize
 from nexus.rag.prompt import build_system, build_user_turn
 from nexus.rag.retriever import RetrievedChunk, retrieve_for_question
 from nexus.settings.service import get_org_settings
 
+log = get_logger(__name__)
+
 HISTORY_TURNS = 6
+
+# A follow-up leans on the previous question for its topic: "what about contractors?",
+# "does that apply to them?", "and in Germany?".
+_FOLLOW_UP = re.compile(
+    r"^\s*(and|but|also|so|then|or|what about|how about|why|why not|same)\b"
+    r"|\b(it|its|that|this|those|these|they|them|their|there|same|above|previous|former|latter)\b",
+    re.IGNORECASE,
+)
+FOLLOW_UP_MAX_WORDS = 3
+
+
+def is_follow_up(question: str) -> bool:
+    return bool(_FOLLOW_UP.search(question)) or len(tokenize(question)) <= FOLLOW_UP_MAX_WORDS
+
+
+def retrieval_query(question: str, history: list[dict] | None) -> str:
+    """The text to retrieve on: the question, plus the previous question for a follow-up.
+
+    The model sees the whole conversation, but retrieval only sees this string, so a
+    follow-up like "how many days per week?" must carry its topic along.
+    """
+    previous = next(
+        (m["content"] for m in reversed(history or []) if m.get("role") == "user"), None
+    )
+    if previous and is_follow_up(question):
+        return f"{previous}\n{question}"
+    return question
 
 
 @dataclass
@@ -20,6 +51,9 @@ class AnswerPlan:
     chunks: list[RetrievedChunk]
     system: str
     messages: list[dict] = field(default_factory=list)
+    query: str = ""  # what retrieval ran on (question + context for follow-ups)
+    cited: list[int] = field(default_factory=list)  # filled in while the answer streams
+    removed_citations: list[int] = field(default_factory=list)
 
     def citations(self) -> list[dict]:
         return [
@@ -54,10 +88,13 @@ def plan_answer(
 ) -> AnswerPlan:
     org = get_org_settings(db, org_id)
     top_k = org.retrieval_top_k or get_settings().retrieval_top_k
-    chunks = _with_evidence(retrieve_for_question(db, org_id, question, top_k=top_k), question)
+    query = retrieval_query(question, history)
+    chunks = _with_evidence(retrieve_for_question(db, org_id, query, top_k=top_k), query)
     messages = list((history or [])[-HISTORY_TURNS * 2 :])
     messages.append({"role": "user", "content": build_user_turn(question, chunks)})
-    return AnswerPlan(question, chunks, build_system(org.system_instructions), messages)
+    return AnswerPlan(
+        question, chunks, build_system(org.system_instructions), messages, query=query
+    )
 
 
 def _best_sentence(text: str, query_tokens: set[str]) -> tuple[int, str]:
@@ -78,7 +115,7 @@ def extractive_answer(
     header: str = "Here is what your documents say (LLM disabled, showing extracts):",
 ) -> str:
     """No-LLM fallback: quote the sentence that best matches the question in each top source."""
-    query_tokens = set(tokenize(plan.question))
+    query_tokens = set(tokenize(plan.query or plan.question))
     picks = [
         (i, sentence)
         for i, c in enumerate(plan.chunks[:3], start=1)
@@ -99,6 +136,25 @@ NO_EVIDENCE = (
 
 
 def stream_answer(plan: AnswerPlan) -> Iterator[str]:
+    """Yield the answer text, with citation numbers that match no source removed.
+
+    Records which sources were cited (`plan.cited`) and which numbers were removed
+    (`plan.removed_citations`) once the stream ends.
+    """
+    f = CitationFilter(len(plan.chunks))
+    try:
+        yield from filter_citations(_answer_text(plan), f)
+    finally:
+        plan.cited = sorted(f.cited)
+        plan.removed_citations = f.removed
+        if f.removed:
+            log.warning(
+                "removed citations that match no source",
+                extra={"data": {"removed": f.removed, "sources": len(plan.chunks)}},
+            )
+
+
+def _answer_text(plan: AnswerPlan) -> Iterator[str]:
     """Yield the answer text.
 
     With no retrieved sources there is nothing to ground an answer in, so say so without

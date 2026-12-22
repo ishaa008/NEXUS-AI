@@ -132,7 +132,13 @@ def ask(
 
     if not stream:
         answer = "".join(stream_answer(plan))
-        return {"id": _save(answer), "content": answer, "citations": citations}
+        return {
+            "id": _save(answer),
+            "content": answer,
+            "citations": citations,
+            "cited": plan.cited,
+            "removed_citations": len(plan.removed_citations),
+        }
 
     def events() -> Iterator[str]:
         yield _sse("citations", citations)
@@ -144,7 +150,14 @@ def ask(
         except AppError as exc:
             yield _sse("error", {"code": exc.code, "message": exc.message})
             return
-        yield _sse("done", {"message_id": _save("".join(parts))})
+        yield _sse(
+            "done",
+            {
+                "message_id": _save("".join(parts)),
+                "cited": plan.cited,  # source numbers the answer actually uses
+                "removed_citations": len(plan.removed_citations),
+            },
+        )
 
     return StreamingResponse(
         events(),

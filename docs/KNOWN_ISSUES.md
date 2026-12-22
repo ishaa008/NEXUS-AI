@@ -7,6 +7,7 @@ Remove an entry when it is fixed (and note the fix in `DEVELOPMENT_LOG.md`).
 |---|---|---|
 | Unanswerable questions on a familiar topic still get sources | 2 of 4 off-topic questions in the paraphrase set ("dress code for client meetings", "pension") retrieve loosely related passages through shared words; Claude is told to say the answer is missing, but the extract fallback shows the passages | Roadmap 1.6 (reranker with a relevance cut-off) |
 | Embedding model is English only | bge-small-en-v1.5 handles other languages poorly; keyword search still works | Swap the model by setting `NEXUS_EMBEDDING_MODEL` and re-embedding, when a multilingual need appears |
+| Title-only comparisons of long documents see part of each | "Compare A with B" includes short documents whole, but a document over 8 chunks contributes the 8 passages closest to the other document; a finding unlike anything in the other document can be left out | Phase 5 (per-document summaries for whole-document comparisons) |
 | Benchmark corpus is small | 6 documents, 31 questions: the numbers show direction, not production quality | Roadmap 1.7 (larger multi-document eval) |
 | Embedding runs in the API process | Ingesting large documents uses API CPU (about 30 chunks a second on a laptop) | Phase 3 (background worker) |
 | Live Claude answers untested | The Claude Console account has no API credits, so chat shows extracts | Add credits, then run roadmap 1.8 |

@@ -4,6 +4,55 @@ What changed, why, and how it was checked. Newest first. Each entry is one teste
 work; the plan lives in `IMPLEMENTATION_ROADMAP.md` and the reasoning in
 `ARCHITECTURE_DECISIONS.md`.
 
+## 2026-12-22 · Phase 1.5 fix: title-only comparisons
+
+**Problem.** "Compare the handbook with the Q3 report" names two documents but no topic. After
+the switch to BGE the Q3 report's key finding ("7 inactive accounts") was no longer reliably
+retrieved: on the longer wording "...employee handbook with the Q3 product operations report"
+it was missing.
+
+**Root cause.**
+1. With no topic words left after removing the title words, each document was ranked against
+   the bare question. Every chunk is about equally similar to it (BGE 0.58 to 0.62 on the Q3
+   report), so the order was noise and the finding, 5th, fell outside the 4-chunk share each
+   document gets. Under keyword-only search the scores were tied (0.016), so it had been
+   included by chance, not by design.
+2. "handbook" alone did not name the handbook (two title words were required), so the exact
+   question was not treated as a two-document comparison at all: the handbook got 1 chunk.
+3. Found on the way: with no topic words, the "other documents" check passed for every
+   document, so up to 2 chunks of unrelated documents could be added. Not visible with only
+   two documents in the org.
+4. Also found: keyword-only rankings have many ties and the database returned rows in no fixed
+   order, so keyword-only eval results drifted between runs (paraphrase MRR 0.55 to 0.64).
+
+**Changed** (`rag/retriever.py`, comment in `rag/answer.py`):
+- Title-only comparisons give each named document an equal share of the 16-chunk budget
+  (8 each for two; all of a short document), ranked by how closely each passage matches a
+  passage in the other document, so shared subjects come first.
+- In comparison wording, one title word that appears in no other title names a document.
+  Outside comparisons the two-word rule is unchanged.
+- Other documents are only added for a shared topic word.
+- Candidates are read in a fixed order (title, id, position), so ties break the same way.
+
+**Evidence cutoff (0.55).** On its own it would reject relevant passages here: 5 of the 14
+chosen for the exact question score 0.475 to 0.55 and share no word with it in their text.
+They are kept because the evidence check also counts the title, and a document is only named
+when the question uses its title words. That dependency is now documented in
+`_with_evidence` and tested.
+
+**Tested.** `tests/test_comparison.py` (22 tests, each under the hash and BGE embedders): the
+exact question on short and long (5+ chunk) documents asserts "7 inactive accounts" reaches
+the answer; full-title and topic comparisons; equal shares; no unrelated document; no passage
+cut by the evidence filter; single-word naming only when comparing. On the previous retriever 6 of
+them fail (the long-document test under both embedders, full-title, unrelated-document and
+single-word naming). 90 API tests and 6 web tests pass. Evals,
+deterministic over 3 runs each: original set hit@5 1.0 / MRR 1.0 (hash and BGE); paraphrase
+set BGE hit@5 1.0 / MRR 0.94, hash 0.875 / 0.55. Real PDFs, both orgs: both title-only
+wordings return 7 + 7 passages including the finding; the topical comparison 4 + 4 with it.
+
+**Correction.** The Phase 1.5 entry reported the keyword-only paraphrase MRR as 0.58; that was
+one draw of the drift in point 4. With a fixed order it is 0.55 (hit@1 0.31).
+
 ## 2026-12-22 · Phase 1.5: local semantic embeddings (BAAI bge-small-en-v1.5)
 
 **Before.** The dense half of hybrid search hashed words, so it could only match questions
@@ -28,7 +77,7 @@ required?" could not find the MFA rule.
 
 | Set-up | Original set hit@1 / MRR | Paraphrase set hit@1 / hit@5 / MRR | Paraphrase evidence kept |
 |---|---|---|---|
-| Hash + BM25, RRF (before) | 1.00 / 1.00 | 0.375 / 0.875 / 0.58 | 13/16 |
+| Hash + BM25, RRF (before) | 1.00 / 1.00 | 0.375 / 0.875 / 0.58 (0.31 / 0.875 / 0.55 with fixed tie order, see fix entry) | 13/16 |
 | BGE + BM25, weighted 0.7 (now) | 1.00 / 1.00 | 0.875 / 1.00 / 0.94 | 16/16 |
 
 Unanswerable questions given no sources: 2 of 4 both before and after (see KNOWN_ISSUES).

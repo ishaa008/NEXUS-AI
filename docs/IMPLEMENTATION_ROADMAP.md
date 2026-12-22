@@ -25,7 +25,7 @@ Status: **done**, **in progress**, **next**, **planned**, **blocked** (with the 
 | 1.2 | Citation integrity: drop citation numbers that match no source, while streaming | done |
 | 1.3 | Multi-topic questions retrieve evidence for every aspect, across documents | done |
 | 1.4 | Contradiction and gap reporting in the prompt | done |
-| 1.5 | Semantic embeddings (local model or embeddings API) + re-embedding job | **done** 2026-12-22: local BGE-small, versioned vectors, resumable re-embed job, paraphrase benchmark (ADR-005) |
+| 1.5 | Semantic embeddings (local model or embeddings API) + re-embedding job | **done** 2026-12-22: local BGE-small, versioned vectors, resumable re-embed job, paraphrase benchmark (ADR-005); title-only comparison regression fixed the same day |
 | 1.6 | Reranking stage over the top ~30 candidates | planned (after 1.5) |
 | 1.7 | Multi-document recall in the eval gate | next |
 | 1.8 | Live answer verification with Claude | **blocked**: Claude Console account needs API credits |

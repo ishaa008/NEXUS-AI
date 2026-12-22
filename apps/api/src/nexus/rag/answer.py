@@ -77,6 +77,11 @@ def _with_evidence(chunks: list[RetrievedChunk], question: str) -> list[Retrieve
     embedder, when its similarity reaches `semantic_evidence_threshold` (so "sign-in
     protection" can find a passage about MFA). With the hash embedder a chunk with no shared
     word only matches by hash collision. Keeping noise would invite a made-up answer.
+
+    The word check includes the chunk's title on purpose: in "compare the handbook with the
+    Q3 report" many chosen passages score below the threshold (0.48 to 0.55 on the demo
+    PDFs) and share no word with the question in their text, but every passage of a named
+    document carries the title words the question used to name it. Do not drop the title.
     """
     words = set(tokenize(question))
     if not words:

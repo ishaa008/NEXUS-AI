@@ -109,7 +109,9 @@ def _score(
     )
     if document_ids:
         stmt = stmt.where(Chunk.document_id.in_(document_ids))
-    rows = db.execute(stmt).all()
+    # A fixed order makes ties (common with keyword-only scoring) break the same way every
+    # run; without it the database returns rows in an arbitrary order and evals drift.
+    rows = db.execute(stmt.order_by(Document.title, Document.id, Chunk.ordinal)).all()
     if not rows or not query.strip():
         return []
 
@@ -197,7 +199,9 @@ def _mentioned_documents(db: Session, org_id: str, query: str) -> list[tuple[str
 
     A document counts as named when the question contains at least two of its distinctive
     title words (all of them, if it has only one). Words shared by every title in the org
-    (a common prefix like "Acme_" or "NEXUS_Demo_") are not distinctive.
+    (a common prefix like "Acme_" or "NEXUS_Demo_") are not distinctive. In a comparison
+    ("compare the handbook with the Q3 report") one word is enough when it appears in no other
+    document's title: people shorten titles when they set two documents side by side.
     """
     docs = db.execute(
         select(Document.id, Document.title).where(
@@ -209,14 +213,68 @@ def _mentioned_documents(db: Session, org_id: str, query: str) -> list[tuple[str
     title_tokens = {doc_id: set(tokenize(title)) - _GENERIC_TITLE_TOKENS for doc_id, title in docs}
     shared = set.intersection(*title_tokens.values())
     query_tokens = tokenize(query)
+    comparing = bool(_COMPARE.search(query))
     found: list[tuple[int, str, frozenset[str]]] = []
     for doc_id, toks in title_tokens.items():
         distinctive = toks - shared
         hits = distinctive.intersection(query_tokens)
-        if distinctive and len(hits) >= min(2, len(distinctive)):
+        elsewhere = set().union(*(t for d, t in title_tokens.items() if d != doc_id))
+        if distinctive and (
+            len(hits) >= min(2, len(distinctive)) or (comparing and hits - elsewhere)
+        ):
             first = min(query_tokens.index(t) for t in hits)
             found.append((first, doc_id, frozenset(distinctive)))
     return [(doc_id, toks) for _, doc_id, toks in sorted(found)]
+
+
+def _whole_document_rankings(
+    db: Session, org_id: str, doc_ids: list[str]
+) -> list[list[RetrievedChunk]]:
+    """Rank each document's chunks for a comparison that names documents but no topic.
+
+    The question ("compare the handbook with the Q3 report") has no topic to score against:
+    every chunk is about equally similar to it, so ranking on it picks near-random passages.
+    Instead each chunk is ranked by how closely it matches some passage of the other
+    documents (same embedding model only), which puts the subjects both documents address
+    first. Chunks without a comparable vector follow in reading order.
+    """
+    rows = db.execute(
+        select(Chunk, Document.title)
+        .join(Document, Document.id == Chunk.document_id)
+        .where(
+            Chunk.org_id == org_id,
+            Document.org_id == org_id,
+            Document.status == DocStatus.ready,
+            Chunk.document_id.in_(doc_ids),
+        )
+        .order_by(Chunk.ordinal)
+    ).all()
+    model_id = get_embedder().model_id
+    usable = [(c, t) for c, t in rows if (c.embedding_model or HASH_MODEL_ID) == model_id]
+    out = []
+    for doc_id in doc_ids:
+        others = [c.embedding for c, _ in usable if c.document_id != doc_id]
+        scored = []
+        for c, title in rows:
+            if c.document_id != doc_id:
+                continue
+            comparable = (c, title) in usable and others
+            align = max(cosine(c.embedding, o) for o in others) if comparable else None
+            scored.append(
+                RetrievedChunk(
+                    chunk_id=c.id,
+                    document_id=c.document_id,
+                    title=title,
+                    ordinal=c.ordinal,
+                    text=c.text,
+                    score=round(align, 6) if align is not None else 0.0,
+                    page=c.page,
+                    similarity=None,  # not a similarity to the question
+                )
+            )
+        scored.sort(key=lambda h: (-h.score, h.ordinal))
+        out.append(scored)
+    return out
 
 
 def _interleave(ranked: list[list[RetrievedChunk]], per_doc: int) -> list[RetrievedChunk]:
@@ -297,21 +355,34 @@ def retrieve_for_question(
         # which document is meant, and would otherwise make every chunk look equally relevant.
         title_words = set().union(*(toks for _, toks in mentioned))
         content = [t for t in tokenize(question) if t not in title_words | _COMPARE_WORDS]
-        ranked = []
-        for doc_id, _ in mentioned:
-            hits = _score(db, org_id, " ".join(content), [doc_id]) if content else []
-            # No topic beyond the titles ("compare the PTO policy with the remote work
-            # policy"), or no chunk matches it: rank the document on the whole question.
-            ranked.append(hits or _score(db, org_id, question, [doc_id]))
-        chosen = _interleave([r for r in ranked if r], _per_doc_k(top_k))
+        doc_ids = [doc_id for doc_id, _ in mentioned[:MAX_COMPARED_DOCS]]
+        if content:
+            ranked = []
+            for doc_id in doc_ids:
+                hits = _score(db, org_id, " ".join(content), [doc_id])
+                # No chunk matches the topic: rank the document on the whole question.
+                ranked.append(hits or _score(db, org_id, question, [doc_id]))
+            per_doc = _per_doc_k(top_k)
+        else:
+            # No topic beyond the titles: the question is about the documents as a whole,
+            # so each gets an equal share of the comparison budget (all of a short one).
+            ranked = _whole_document_rankings(db, org_id, doc_ids)
+            per_doc = max(_per_doc_k(top_k), MAX_COMPARISON_CHUNKS // len(doc_ids))
+        chosen = _interleave([r for r in ranked if r], per_doc)
         # Other documents can qualify or contradict the named ones ("the handbook says
         # no work of any kind during medical leave"), so offer the best of them too.
         named = {doc_id for doc_id, _ in mentioned}
         pool = _score(db, org_id, question)
         content_set = set(content)
-        others = [
-            h for h in pool if h.document_id not in named and _shares_content(h, content_set)
-        ][:MAX_OTHER_DOC_CHUNKS]
+        # Only a shared topic qualifies another document; naming documents is not a reason
+        # to add unrelated ones (with no topic words every chunk would "share" them).
+        others = (
+            [h for h in pool if h.document_id not in named and _shares_content(h, content_set)][
+                :MAX_OTHER_DOC_CHUNKS
+            ]
+            if content_set
+            else []
+        )
         return _cover_aspects(chosen + others, pool, question)
 
     hits = _score(db, org_id, question)

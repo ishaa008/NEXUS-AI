@@ -67,6 +67,8 @@ def _reason(exc: Exception) -> str:
     if isinstance(exc, anthropic.APIConnectionError):
         return "the server could not connect to the Claude API"
     if isinstance(exc, anthropic.APIStatusError):
+        if "credit balance" in str(exc).lower():
+            return "the Claude account has no API credits left; add credits in the Claude Console"
         return f"the Claude API returned an error (HTTP {exc.status_code})"
     return "the call to Claude failed"
 

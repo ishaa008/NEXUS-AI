@@ -354,8 +354,21 @@ def test_prompt_tells_claude_to_admit_missing_evidence():
             lambda r: (_ for _ in ()).throw(httpx.ConnectError("connection refused", request=r)),
             "the server could not connect to the Claude API",
         ),
+        (
+            lambda _r: httpx.Response(
+                400,
+                json={
+                    "type": "error",
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": "Your credit balance is too low to access the Anthropic API.",
+                    },
+                },
+            ),
+            "the Claude account has no API credits left; add credits in the Claude Console",
+        ),
     ],
-    ids=["bad-key", "overloaded", "no-connection"],
+    ids=["bad-key", "overloaded", "no-connection", "no-credits"],
 )
 def test_api_errors_fall_back_to_labelled_extracts(client, alice, corpus, claude, respond, reason):
     claude(respond)

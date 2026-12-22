@@ -27,7 +27,8 @@ def ingest(db: Session, doc: Document, data: bytes) -> Document:
             for page, text in pages
             for piece in chunk_text(text, s.chunk_size, s.chunk_overlap)
         ]
-        vectors = get_embedder().embed([f"{doc.title}\n{p}" for _, p in pieces])
+        embedder = get_embedder()
+        vectors = embedder.embed([f"{doc.title}\n{p}" for _, p in pieces])
         db.execute(delete(Chunk).where(Chunk.document_id == doc.id))
         db.add_all(
             Chunk(
@@ -37,6 +38,7 @@ def ingest(db: Session, doc: Document, data: bytes) -> Document:
                 page=page,
                 text=piece,
                 embedding=v,
+                embedding_model=embedder.model_id,
             )
             for i, ((page, piece), v) in enumerate(zip(pieces, vectors, strict=True))
         )

@@ -14,9 +14,19 @@ Failures set the document's status to `failed` with the error message, visible i
 
 Hybrid, in `rag/retriever.py`:
 
-- **Dense:** cosine similarity between the query embedding and chunk embeddings.
-- **Lexical:** BM25 over title + chunk text, stopwords removed.
-- **Fusion:** reciprocal-rank fusion (`k = 60`). RRF needs no score calibration between the two signals and is robust when one of them is weak, which matters while the dense half is the hashing embedder.
+- **Dense:** cosine similarity between the query embedding and chunk embeddings. The default embedder is BAAI `bge-small-en-v1.5` (384 dimensions), run locally with ONNX Runtime through `fastembed`; see "Embeddings" below.
+- **Lexical:** BM25 over title + chunk text, stopwords removed. Unchanged, so exact terms such as policy codes and numbers still match.
+- **Fusion:** with BGE, a weighted mix of the two scores (`NEXUS_FUSION=auto`): dense cosine min-max scaled to 0..1 within the candidates, BM25 divided by its maximum, then `0.7 * dense + 0.3 * keyword`. With the hash embedder, reciprocal-rank fusion (`k = 60`), as before. RRF ignores how far apart scores are, which suits a weak dense signal but throws away BGE's margins: on the paraphrase set it gave hit@1 0.75 where the weighted mix gives 0.875.
+
+### Embeddings
+
+- **Model.** `bge-small-en-v1.5`: 33M parameters, 384 dimensions, ~67 MB quantised ONNX, English. It runs on CPU in the API process; no PyTorch, no GPU, and no text is sent to any embeddings API.
+- **Download once.** The model files are fetched from Hugging Face on first use into `NEXUS_EMBEDDING_CACHE_DIR` (default `~/.cache/nexus/models`) and loaded from there afterwards with `local_files_only`, so later starts need no network. The Docker image bakes the model in at build time, and CI caches it. `NEXUS_EMBEDDING_ALLOW_DOWNLOAD=false` forbids downloading (for air-gapped servers that copy the cache folder in).
+- **Questions vs passages.** Passages are embedded as `title + "\n" + chunk text`, exactly as before. Questions get BGE's retrieval instruction (`Represent this sentence for searching relevant passages: `) prepended, which is how the model was trained to be used.
+- **Versioning.** Every chunk records `embedding_model` (`NULL` = the original `hash-v1`). Retrieval computes similarity only for chunks embedded by the active model with the same vector length; any other chunk is ranked by keyword search alone, with `similarity = None`. Vectors from two models are never compared.
+- **Failure.** If the model cannot be loaded (not installed, download failed, files missing with downloads disabled), the API logs an error and uses the hash embedder. Search and chat keep working at the old quality, `/readyz` reports `"embeddings": {"degraded": true}`, and re-embedding refuses to run, so a failed load can never replace good vectors with hash vectors.
+- **Re-embedding.** `python -m nexus.rag.reembed [--dry-run] [--org ID]` re-embeds only chunks whose model differs from the active one, 64 at a time, committing per batch. It is safe to stop and re-run; a second run finds nothing to do. Chunk ids, text, order and pages are untouched, so stored citations stay valid. Until it has run, old chunks are still found by keyword search.
+- **Evidence.** Chat drops chunks that share no word with the question (see Generation). With BGE a chunk also counts as evidence when its similarity reaches `NEXUS_SEMANTIC_EVIDENCE_THRESHOLD` (0.55), so "sign-in protection" can reach the MFA passage. 0.55 was the highest value that kept every expected document on the paraphrase set; it admitted no extra unanswerable questions (0.50 did).
 
 Only `ready` documents in the caller's org are searched. `top_k` defaults to 6 and can be set per org.
 

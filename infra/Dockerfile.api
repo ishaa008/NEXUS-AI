@@ -9,6 +9,9 @@ RUN pip install ".[postgres]"
 
 RUN useradd --create-home --uid 10001 nexus
 USER nexus
+# Bake the embedding model into the image so containers never download at runtime.
+ENV NEXUS_EMBEDDING_CACHE_DIR=/home/nexus/.cache/nexus/models
+RUN python -c "from nexus.rag.embeddings import BGEEmbedder; BGEEmbedder('/home/nexus/.cache/nexus/models')"
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"

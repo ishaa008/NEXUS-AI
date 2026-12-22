@@ -93,6 +93,9 @@ class Chunk(Base):
     # JSON list[float] keeps dev/test on SQLite. Swap for pgvector's Vector type in prod
     # (see docs/RAG_DESIGN.md).
     embedding: Mapped[list[float]] = mapped_column(JSON)
+    # Which embedder produced `embedding` (e.g. "bge-small-en-v1.5"). NULL means the original
+    # hash embedder ("hash-v1"). Vectors are only ever compared with vectors from the same model.
+    embedding_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class Conversation(Base):

@@ -56,8 +56,16 @@ Postgres (with pgvector available), the API and the web app, bound to localhost 
 ```bash
 cd apps/api && pytest -q && ruff check src tests
 python -m nexus.evaluation.cli --corpus ../../evals/corpus --golden ../../evals/golden.jsonl
+python -m nexus.evaluation.cli --corpus ../../evals/corpus --golden ../../evals/golden_paraphrase.jsonl
 cd apps/web && npm run typecheck && npm test
 ```
+
+Semantic search uses BAAI bge-small-en-v1.5 running locally: the first start downloads it once
+(~67 MB) into `~/.cache/nexus/models`, and document text never leaves the server. After
+changing `NEXUS_EMBEDDING_MODEL`, run `python -m nexus.rag.reembed` from `apps/api` to update
+existing documents. Tests use the hash embedder, plus the real model when it is in the cache.
+`python -m nexus.evaluation.benchmark` compares keyword and semantic retrieval (it wipes the
+database it is pointed at, so set `NEXUS_DATABASE_URL` to a throwaway file first).
 
 The eval command is deterministic and offline; CI fails the build if retrieval hit-rate@5 drops below 0.9 or MRR below 0.8. Add `--answers` to also score generated answers with the live model. See [docs/EVALUATION.md](docs/EVALUATION.md).
 

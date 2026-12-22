@@ -17,6 +17,7 @@ dependencies = [
   "python-multipart>=0.0.9",
   "anthropic>=2.23",
   "pypdf>=4.0",
+  "fastembed>=0.6",  # local BGE-small embeddings (ONNX Runtime, no PyTorch)
 ]
 
 [project.optional-dependencies]

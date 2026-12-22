@@ -6,6 +6,9 @@ from pathlib import Path
 _TMP = tempfile.mkdtemp(prefix="nexus-test-")
 os.environ["NEXUS_DATABASE_URL"] = f"sqlite:///{Path(_TMP, 'test.db').as_posix()}"
 os.environ["NEXUS_LLM_ENABLED"] = "false"
+# Hermetic by default: the hash embedder needs no model download. test_embeddings.py runs
+# the real BGE model when it is already in the local cache.
+os.environ["NEXUS_EMBEDDING_MODEL"] = "hash"
 os.environ["NEXUS_JWT_SECRET"] = "test-secret-at-least-32-bytes-long!!"
 
 import pytest  # noqa: E402

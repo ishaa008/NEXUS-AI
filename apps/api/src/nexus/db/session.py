@@ -39,7 +39,7 @@ def get_db() -> Iterator[Session]:
 
 # Columns added after the first release. create_all() never alters existing tables, so add
 # them here (nullable, so this is safe on live data). Replace with Alembic when it lands.
-_ADDED_COLUMNS = {"chunks": {"page": "INTEGER"}}
+_ADDED_COLUMNS = {"chunks": {"page": "INTEGER", "embedding_model": "VARCHAR(64)"}}
 
 
 def _add_missing_columns() -> None:

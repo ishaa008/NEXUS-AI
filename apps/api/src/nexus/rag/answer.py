@@ -8,7 +8,7 @@ from nexus.core.config import get_settings
 from nexus.core.logging import get_logger
 from nexus.rag import llm
 from nexus.rag.citations import CitationFilter, filter_citations
-from nexus.rag.embeddings import tokenize
+from nexus.rag.embeddings import get_embedder, tokenize
 from nexus.rag.prompt import build_system, build_user_turn
 from nexus.rag.retriever import RetrievedChunk, retrieve_for_question
 from nexus.settings.service import get_org_settings
@@ -71,16 +71,23 @@ class AnswerPlan:
 
 
 def _with_evidence(chunks: list[RetrievedChunk], question: str) -> list[RetrievedChunk]:
-    """Drop chunks that share no word with the question.
+    """Keep only chunks that plausibly bear on the question.
 
-    The default embedder hashes words, so a chunk with no word in common with the question
-    only matches by hash collision: it is noise, not evidence. Keeping it would hand the
-    model unrelated text and invite a made-up answer.
+    A chunk counts as evidence when it shares a word with the question, or, with a semantic
+    embedder, when its similarity reaches `semantic_evidence_threshold` (so "sign-in
+    protection" can find a passage about MFA). With the hash embedder a chunk with no shared
+    word only matches by hash collision. Keeping noise would invite a made-up answer.
     """
     words = set(tokenize(question))
     if not words:
         return chunks
-    return [c for c in chunks if words.intersection(tokenize(f"{c.title} {c.text}"))]
+    threshold = get_settings().semantic_evidence_threshold if get_embedder().semantic else None
+    return [
+        c
+        for c in chunks
+        if words.intersection(tokenize(f"{c.title} {c.text}"))
+        or (threshold is not None and c.similarity is not None and c.similarity >= threshold)
+    ]
 
 
 def plan_answer(

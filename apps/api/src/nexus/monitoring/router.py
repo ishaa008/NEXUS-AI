@@ -23,7 +23,10 @@ def readyz(db: Session = Depends(get_db)) -> dict:
         db.execute(text("SELECT 1"))
     except Exception as exc:
         raise ServiceUnavailable("database unreachable") from exc
-    return {"status": "ready"}
+    from nexus.rag.embeddings import embedder_status
+
+    # Ready even when the embedding model fell back: search still works, at lower quality.
+    return {"status": "ready", "embeddings": embedder_status()}
 
 
 @router.get("/metrics", response_class=PlainTextResponse)

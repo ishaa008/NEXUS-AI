@@ -6,8 +6,9 @@ from dataclasses import asdict, dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from nexus.core.config import get_settings
 from nexus.db.models import Chunk, DocStatus, Document
-from nexus.rag.embeddings import cosine, get_embedder, tokenize
+from nexus.rag.embeddings import HASH_MODEL_ID, cosine, get_embedder, tokenize
 
 
 @dataclass
@@ -19,6 +20,9 @@ class RetrievedChunk:
     text: str
     score: float
     page: int | None = None
+    # Cosine similarity to the question under the active embedder; None when the chunk was
+    # embedded by a different model (not comparable) and only keyword search scored it.
+    similarity: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -63,6 +67,31 @@ def _bm25_scores(query_toks: list[str], docs: list[list[str]], k1=1.5, b=0.75) -
     return scores
 
 
+def _fuse(
+    dense: list[float], lexical: list[float], comparable: list[bool], rrf_k: int, semantic: bool
+) -> list[float]:
+    """Merge the meaning and keyword scores into one relevance score per chunk."""
+    s = get_settings()
+    n = len(dense)
+    if s.fusion == "weighted" or (s.fusion == "auto" and semantic):
+        # Min-max scale the comparable dense scores to 0..1 and BM25 by its maximum, then mix.
+        comp = [dense[i] for i in range(n) if comparable[i]]
+        lo, hi = (min(comp), max(comp)) if comp else (0.0, 0.0)
+        top = max(lexical, default=0.0)
+        return [
+            s.fusion_alpha * ((dense[i] - lo) / (hi - lo) if comparable[i] and hi > lo else 0.0)
+            + (1 - s.fusion_alpha) * (lexical[i] / top if top > 0 else 0.0)
+            for i in range(n)
+        ]
+    fused = [0.0] * n
+    for scores in (dense, lexical):
+        order = sorted(range(n), key=lambda i: scores[i], reverse=True)
+        for rank, i in enumerate(order):
+            if scores[i] > 0:
+                fused[i] += 1.0 / (rrf_k + rank + 1)
+    return fused
+
+
 def _score(
     db: Session,
     org_id: str,
@@ -84,19 +113,23 @@ def _score(
     if not rows or not query.strip():
         return []
 
-    qvec = get_embedder().embed([query])[0]
-    dense = [cosine(qvec, c.embedding) for c, _ in rows]
+    embedder = get_embedder()
+    qvec = embedder.embed_query(query)
+    # Only vectors made by the same model are comparable. Others (e.g. not yet re-embedded
+    # after a model change) are left to keyword search until `nexus.rag.reembed` updates them.
+    sims: list[float | None] = [
+        cosine(qvec, c.embedding)
+        if (c.embedding_model or HASH_MODEL_ID) == embedder.model_id
+        and len(c.embedding) == len(qvec)
+        else None
+        for c, _ in rows
+    ]
+    dense = [x if x is not None else 0.0 for x in sims]
     lexical = _bm25_scores(
         lexical_tokens(query), [lexical_tokens(f"{t} {c.text}") for c, t in rows]
     )
 
-    fused = [0.0] * len(rows)
-    for scores in (dense, lexical):
-        order = sorted(range(len(rows)), key=lambda i: scores[i], reverse=True)
-        for rank, i in enumerate(order):
-            if scores[i] > 0:
-                fused[i] += 1.0 / (rrf_k + rank + 1)
-
+    fused = _fuse(dense, lexical, [x is not None for x in sims], rrf_k, embedder.semantic)
     best = sorted(range(len(rows)), key=lambda i: fused[i], reverse=True)
     return [
         RetrievedChunk(
@@ -107,6 +140,7 @@ def _score(
             text=rows[i][0].text,
             score=round(fused[i], 6),
             page=rows[i][0].page,
+            similarity=None if sims[i] is None else round(sims[i], 4),
         )
         for i in best
         if fused[i] > 0

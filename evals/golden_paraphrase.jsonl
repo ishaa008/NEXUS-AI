@@ -1,0 +1,20 @@
+{"id": "para-pto-accrual", "question": "How much paid holiday time does a full-time worker earn annually?", "expected_titles": ["pto-policy.md"], "expected_keywords": ["25"]}
+{"id": "para-pto-rollover", "question": "If I don't use all my holidays, do they transfer to January?", "expected_titles": ["pto-policy.md"], "expected_keywords": ["10"]}
+{"id": "para-pto-notice", "question": "How much warning must I give before taking a holiday?", "expected_titles": ["pto-policy.md"], "expected_keywords": ["two weeks"]}
+{"id": "para-sick", "question": "How many days off do I get when I'm ill?", "expected_titles": ["pto-policy.md"], "expected_keywords": ["10"]}
+{"id": "para-sec-laptop", "question": "How must the hard drive on my work computer be protected?", "expected_titles": ["security-handbook.md"], "expected_keywords": ["full-disk encryption"]}
+{"id": "para-sec-lost", "question": "My work phone was stolen on the train. Who do I tell and how quickly?", "expected_titles": ["security-handbook.md"], "expected_keywords": ["one hour"]}
+{"id": "para-sec-mfa", "question": "What sign-in protection beyond a passphrase is required?", "expected_titles": ["security-handbook.md"], "expected_keywords": ["Multi-factor"]}
+{"id": "para-sec-data", "question": "Can I keep client records on my own personal computer?", "expected_titles": ["security-handbook.md"], "expected_keywords": ["Confidential"]}
+{"id": "para-remote-stipend", "question": "Is there money to set up a desk and chair at home?", "expected_titles": ["remote-work.md"], "expected_keywords": ["500"]}
+{"id": "para-remote-hours", "question": "Which hours must I be reachable when working from my house?", "expected_titles": ["remote-work.md"], "expected_keywords": ["11:00"]}
+{"id": "para-remote-cafe", "question": "What do I need before using the coffee shop's internet?", "expected_titles": ["remote-work.md", "security-handbook.md"], "expected_keywords": ["VPN"]}
+{"id": "para-exp-meals", "question": "How much can I spend on food per day on a business trip?", "expected_titles": ["expense-policy.md"], "expected_keywords": ["75"]}
+{"id": "para-exp-late", "question": "What happens if I file my reimbursement claim two months late?", "expected_titles": ["expense-policy.md"], "expected_keywords": ["VP"]}
+{"id": "para-inc-ack", "question": "How fast must the person on call respond when customers can't reach the product?", "expected_titles": ["incident-response.md"], "expected_keywords": ["15 minutes"]}
+{"id": "para-inc-review", "question": "When is the write-up after a serious outage due?", "expected_titles": ["incident-response.md"], "expected_keywords": ["five business days"]}
+{"id": "para-onb-mentor", "question": "Will someone be assigned to help a newcomer settle in?", "expected_titles": ["onboarding-guide.md"], "expected_keywords": ["buddy"]}
+{"id": "para-none-parking", "question": "Where should visitors park their cars?", "expected_titles": [], "expected_keywords": []}
+{"id": "para-none-dress", "question": "Is there a dress code for client meetings?", "expected_titles": [], "expected_keywords": []}
+{"id": "para-none-pension", "question": "How much does the company contribute to my pension?", "expected_titles": [], "expected_keywords": []}
+{"id": "para-none-capital", "question": "What is the capital of Mongolia?", "expected_titles": [], "expected_keywords": []}

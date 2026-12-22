@@ -33,7 +33,22 @@ class Settings(BaseSettings):
     llm_fallbacks: bool = True  # server-side refusal fallbacks
 
     # Retrieval
-    embedding_dim: int = 384
+    # Embeddings. "bge-small-en-v1.5" runs BAAI's model locally (downloaded once into
+    # embedding_cache_dir, never calling an external API). "hash" is the dependency-free
+    # word-hashing embedder used by tests and as the fallback.
+    embedding_model: str = "bge-small-en-v1.5"
+    embedding_cache_dir: str = "~/.cache/nexus/models"
+    embedding_allow_download: bool = True  # False: use only a model already in the cache
+    embedding_dim: int = 384  # hash embedder only; BGE-small is always 384
+    # With a semantic model, a chunk with no word in common with the question still counts as
+    # evidence when its similarity reaches this. 0.55 kept every expected document on the
+    # paraphrase benchmark without admitting more unanswerable questions (docs/EVALUATION.md).
+    semantic_evidence_threshold: float = 0.55
+    # How the meaning (dense) and keyword (BM25) rankings are merged: "rrf" combines rank
+    # positions; "weighted" combines normalised scores, alpha = share given to meaning;
+    # "auto" = weighted with a semantic embedder, rrf with the hash embedder.
+    fusion: str = "auto"
+    fusion_alpha: float = 0.7
     chunk_size: int = 800
     chunk_overlap: int = 120
     retrieval_top_k: int = 6

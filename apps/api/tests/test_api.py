@@ -15,7 +15,9 @@ Passwords must be at least 14 characters and stored in the company password mana
 
 def test_health(client):
     assert client.get("/healthz").json() == {"status": "ok"}
-    assert client.get("/readyz").json() == {"status": "ready"}
+    ready = client.get("/readyz").json()
+    assert ready["status"] == "ready"
+    assert ready["embeddings"] == {"configured": "hash", "active": "hash-v1", "degraded": False}
     assert "nexus_http_requests_total" in client.get("/metrics").text
 
 

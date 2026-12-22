@@ -23,12 +23,31 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
       - run: ruff format --check src tests
-      - run: pytest -q
-      - name: Retrieval eval gate (offline, no API key needed)
+      # The BGE embedding model (~67 MB) is downloaded once and reused from the cache.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/nexus/models
+          key: embedding-bge-small-en-v1.5
+      - name: Fetch embedding model if not cached
+        run: python -c "from nexus.rag.embeddings import BGEEmbedder; BGEEmbedder('~/.cache/nexus/models')"
+      - run: pytest -q  # tests marked needs_bge use the cached model
+      - name: Retrieval eval gate, semantic (default embedder, no API key needed)
         run: >
           python -m nexus.evaluation.cli
           --corpus ../../evals/corpus --golden ../../evals/golden.jsonl
           --min-hit-rate 0.9 --min-mrr 0.8 --out eval-results.json
+      - name: Retrieval eval gate, paraphrased questions
+        run: >
+          python -m nexus.evaluation.cli
+          --corpus ../../evals/corpus --golden ../../evals/golden_paraphrase.jsonl
+          --min-hit-rate 0.9 --min-mrr 0.85
+      - name: Retrieval eval gate, hash fallback
+        env:
+          NEXUS_EMBEDDING_MODEL: hash
+        run: >
+          python -m nexus.evaluation.cli
+          --corpus ../../evals/corpus --golden ../../evals/golden.jsonl
+          --min-hit-rate 0.9 --min-mrr 0.8
       - uses: actions/upload-artifact@v4
         if: always()
         with:

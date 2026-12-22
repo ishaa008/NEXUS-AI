@@ -5,7 +5,10 @@ Remove an entry when it is fixed (and note the fix in `DEVELOPMENT_LOG.md`).
 
 | Issue | Impact | Plan |
 |---|---|---|
-| Embeddings are word hashes, not semantic | Paraphrases miss: "sign-in protection" does not find "MFA" | Roadmap 1.5 (needs model download approval or an embeddings key) |
+| Unanswerable questions on a familiar topic still get sources | 2 of 4 off-topic questions in the paraphrase set ("dress code for client meetings", "pension") retrieve loosely related passages through shared words; Claude is told to say the answer is missing, but the extract fallback shows the passages | Roadmap 1.6 (reranker with a relevance cut-off) |
+| Embedding model is English only | bge-small-en-v1.5 handles other languages poorly; keyword search still works | Swap the model by setting `NEXUS_EMBEDDING_MODEL` and re-embedding, when a multilingual need appears |
+| Benchmark corpus is small | 6 documents, 31 questions: the numbers show direction, not production quality | Roadmap 1.7 (larger multi-document eval) |
+| Embedding runs in the API process | Ingesting large documents uses API CPU (about 30 chunks a second on a laptop) | Phase 3 (background worker) |
 | Live Claude answers untested | The Claude Console account has no API credits, so chat shows extracts | Add credits, then run roadmap 1.8 |
 | No document-level permissions | Every member of an org can retrieve every document in it | Phase 2 |
 | Background ingestion runs in the API process | A restart during processing can leave a document stuck in `processing` | Phase 3 (durable queue, recovery) |
